@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "myGDB — Multi-Language Online Compiler & IDE",
   description:
-    "Online GDB-style multi-language compiler supporting C, C++, Java, Python, and C# powered by Monaco Editor and Judge0.",
+    "Online GDB-style multi-language compiler supporting C, C++, Java, Python, and C# powered by Monaco Editor and OnlineCompiler.io.",
 };
 
 export default function RootLayout({

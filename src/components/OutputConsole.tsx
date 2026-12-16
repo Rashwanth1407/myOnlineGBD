@@ -61,34 +61,51 @@ function getStatusStyle(
     };
   }
 
-  // Judge0 status IDs:
-  // 3 = Accepted
-  // 5 = Time Limit Exceeded, 6 = Compilation Error
-  // 7..14 = Runtime / Internal / Exec Format Errors
-  if (result.statusId === 3) {
+  const normalizedStatus = result.status.trim().toLowerCase();
+
+  if (
+    normalizedStatus === "success" &&
+    (result.exitCode === null || result.exitCode === 0)
+  ) {
     return {
       badgeClass:
         "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-      label: result.status || "Accepted",
+      label: "Success",
       tone: "success",
     };
   }
 
-  if (result.statusId === 5 || result.statusId === 6) {
+  if (
+    normalizedStatus.includes("timeout") ||
+    result.stderr.toLowerCase().includes("time limit")
+  ) {
     return {
       badgeClass:
         "border-amber-500/40 bg-amber-500/15 text-amber-300",
-      label:
-        result.status ||
-        (result.statusId === 6 ? "Compilation Error" : "Time Limit Exceeded"),
+      label: "Time Limit Exceeded",
       tone: "warning",
+    };
+  }
+
+  if (result.signal !== null) {
+    return {
+      badgeClass:
+        "border-rose-500/40 bg-rose-500/15 text-rose-300",
+      label:
+        result.exitCode !== null
+          ? `Terminated (exit ${result.exitCode})`
+          : `Signal ${result.signal}`,
+      tone: "error",
     };
   }
 
   return {
     badgeClass:
       "border-rose-500/40 bg-rose-500/15 text-rose-300",
-    label: result.status || "Runtime Error",
+    label:
+      result.exitCode !== null
+        ? `Error (exit ${result.exitCode})`
+        : "Execution Error",
     tone: "error",
   };
 }
@@ -101,11 +118,8 @@ function buildCopyText(
   if (!result) return "";
 
   const sections: string[] = [];
-  if (result.compileOutput) {
-    sections.push(`--- Compiler Output ---\n${result.compileOutput}`);
-  }
   if (result.stderr) {
-    sections.push(`--- Standard Error ---\n${result.stderr}`);
+    sections.push(`--- Standard Error / Compiler Output ---\n${result.stderr}`);
   }
   if (result.stdout) {
     sections.push(result.stdout);
@@ -155,11 +169,7 @@ export function OutputConsole({
   };
 
   const hasAnyStreams = Boolean(
-    result &&
-      (result.compileOutput ||
-        result.stderr ||
-        result.stdout ||
-        result.message),
+    result && (result.stderr || result.stdout || result.message),
   );
 
   return (
@@ -189,7 +199,7 @@ export function OutputConsole({
             </span>
           )}
 
-          {result && result.memory !== null && (
+          {result && result.memory !== null && result.memory > 0 && (
             <span
               title="Peak memory usage"
               className="inline-flex items-center gap-1 rounded-full border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
@@ -279,21 +289,10 @@ export function OutputConsole({
 
         {!isRunning && !requestError && result && (
           <div className="space-y-3">
-            {result.compileOutput && (
-              <div className="overflow-hidden rounded-lg border border-amber-500/30 bg-amber-500/5">
-                <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 font-sans text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                  Compiler Output
-                </div>
-                <pre className="whitespace-pre-wrap break-words p-3 text-amber-100">
-                  {result.compileOutput}
-                </pre>
-              </div>
-            )}
-
             {result.stderr && (
               <div className="overflow-hidden rounded-lg border border-rose-500/30 bg-rose-500/5">
                 <div className="border-b border-rose-500/20 bg-rose-500/10 px-3 py-1.5 font-sans text-[11px] font-semibold uppercase tracking-wider text-rose-300">
-                  Standard Error (stderr)
+                  Standard Error / Compiler Output
                 </div>
                 <pre className="whitespace-pre-wrap break-words p-3 text-rose-200">
                   {result.stderr}

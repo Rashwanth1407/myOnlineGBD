@@ -114,7 +114,7 @@ export function IdeWorkspace() {
         },
         body: JSON.stringify({
           code,
-          languageId: selectedLanguage.id,
+          compiler: selectedLanguage.compiler,
           stdin,
         }),
       });
@@ -144,7 +144,7 @@ export function IdeWorkspace() {
     } finally {
       setIsRunning(false);
     }
-  }, [code, selectedLanguage.id, stdin]);
+  }, [code, selectedLanguage.compiler, stdin]);
 
   const handleRunRef = useRef(handleRun);
   useEffect(() => {

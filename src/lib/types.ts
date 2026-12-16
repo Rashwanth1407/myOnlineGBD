@@ -1,16 +1,16 @@
 export interface RunCodeRequest {
   code: string;
-  languageId: number;
+  compiler: string;
   stdin?: string;
 }
 
 export interface RunCodeResponse {
   stdout: string;
   stderr: string;
-  compileOutput: string;
   message: string;
   status: string;
-  statusId: number;
+  exitCode: number | null;
+  signal: number | null;
   time: string | null;
   memory: number | null;
 }

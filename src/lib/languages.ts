@@ -2,8 +2,8 @@ export type LanguageKey = "c" | "cpp" | "java" | "python" | "csharp";
 
 export interface LanguageConfig {
   key: LanguageKey;
-  /** Universal Judge0 CE language ID */
-  id: number;
+  /** OnlineCompiler.io compiler identifier */
+  compiler: string;
   name: string;
   shortName: string;
   runtimeLabel: string;
@@ -16,10 +16,10 @@ export interface LanguageConfig {
 export const SUPPORTED_LANGUAGES: readonly LanguageConfig[] = [
   {
     key: "c",
-    id: 50,
+    compiler: "gcc-15",
     name: "C (GCC)",
     shortName: "C",
-    runtimeLabel: "GCC 9.2.0",
+    runtimeLabel: "GCC 15",
     monacoId: "c",
     filename: "main.c",
     extension: ".c",
@@ -46,10 +46,10 @@ int main(void) {
   },
   {
     key: "cpp",
-    id: 54,
+    compiler: "g++-15",
     name: "C++ (G++)",
     shortName: "C++",
-    runtimeLabel: "GCC 9.2.0",
+    runtimeLabel: "G++ 15",
     monacoId: "cpp",
     filename: "main.cpp",
     extension: ".cpp",
@@ -84,10 +84,10 @@ int main() {
   },
   {
     key: "java",
-    id: 62,
+    compiler: "openjdk-25",
     name: "Java (OpenJDK)",
     shortName: "Java",
-    runtimeLabel: "OpenJDK 13",
+    runtimeLabel: "OpenJDK 25",
     monacoId: "java",
     filename: "Main.java",
     extension: ".java",
@@ -114,10 +114,10 @@ public class Main {
   },
   {
     key: "python",
-    id: 71,
+    compiler: "python-3.14",
     name: "Python 3",
     shortName: "Python",
-    runtimeLabel: "Python 3.8+",
+    runtimeLabel: "Python 3.14",
     monacoId: "python",
     filename: "main.py",
     extension: ".py",
@@ -139,10 +139,10 @@ if __name__ == "__main__":
   },
   {
     key: "csharp",
-    id: 51,
-    name: "C# (Mono)",
+    compiler: "dotnet-csharp-10",
+    name: "C# (.NET)",
     shortName: "C#",
-    runtimeLabel: "Mono 6.6",
+    runtimeLabel: ".NET 10",
     monacoId: "csharp",
     filename: "Program.cs",
     extension: ".cs",
@@ -171,22 +171,24 @@ public class Program
 
 export const DEFAULT_LANGUAGE: LanguageConfig = SUPPORTED_LANGUAGES[0];
 
-const LANGUAGE_BY_ID = new Map<number, LanguageConfig>(
-  SUPPORTED_LANGUAGES.map((lang) => [lang.id, lang]),
+const LANGUAGE_BY_COMPILER = new Map<string, LanguageConfig>(
+  SUPPORTED_LANGUAGES.map((lang) => [lang.compiler, lang]),
 );
 
 const LANGUAGE_BY_KEY = new Map<string, LanguageConfig>(
   SUPPORTED_LANGUAGES.map((lang) => [lang.key, lang]),
 );
 
-export function getLanguageById(id: number): LanguageConfig | undefined {
-  return LANGUAGE_BY_ID.get(id);
+export function getLanguageByCompiler(
+  compiler: string,
+): LanguageConfig | undefined {
+  return LANGUAGE_BY_COMPILER.get(compiler);
 }
 
 export function getLanguageByKey(key: string): LanguageConfig | undefined {
   return LANGUAGE_BY_KEY.get(key);
 }
 
-export function isSupportedLanguageId(id: number): boolean {
-  return LANGUAGE_BY_ID.has(id);
+export function isSupportedCompiler(compiler: string): boolean {
+  return LANGUAGE_BY_COMPILER.has(compiler);
 }

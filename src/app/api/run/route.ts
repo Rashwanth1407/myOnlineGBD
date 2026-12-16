@@ -1,114 +1,107 @@
 import { NextResponse } from "next/server";
-import { isSupportedLanguageId } from "@/lib/languages";
+import { isSupportedCompiler } from "@/lib/languages";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import type { RunCodeErrorResponse, RunCodeResponse } from "@/lib/types";
 
 export const maxDuration = 30;
 
+const DEFAULT_ONLINECOMPILER_API_URL =
+  "https://api.onlinecompiler.io/api/run-code-sync/";
 const MAX_CODE_BYTES = 100 * 1024; // 100 KB
 const MAX_STDIN_BYTES = 100 * 1024; // 100 KB
-const POLL_INTERVAL_MS = 600;
-const MAX_POLL_ATTEMPTS = 25;
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 28_000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
-interface Judge0SubmissionCreateResponse {
-  token?: string;
-  error?: string;
-  message?: string;
-}
+const SIGNAL_NAMES: Readonly<Record<number, string>> = {
+  6: "SIGABRT",
+  8: "SIGFPE",
+  9: "SIGKILL",
+  11: "SIGSEGV",
+  13: "SIGPIPE",
+  15: "SIGTERM",
+};
 
-interface Judge0SubmissionStatusResponse {
-  stdout?: string | null;
-  stderr?: string | null;
-  compile_output?: string | null;
-  message?: string | null;
+interface OnlineCompilerSyncResponse {
+  output?: string | null;
+  error?: string | null;
+  status?: string | null;
+  exit_code?: number | null;
+  signal?: number | null;
+  truncated?: boolean;
   time?: string | null;
-  memory?: number | null;
-  status?: {
-    id?: number;
-    description?: string;
-  };
+  memory?: string | number | null;
 }
 
-interface Judge0ClientConfig {
-  baseUrl: string;
+interface OnlineCompilerClientConfig {
+  apiUrl: string;
   headers: Record<string, string>;
 }
 
-function getJudge0Config():
-  | { ok: true; config: Judge0ClientConfig }
+function getOnlineCompilerConfig():
+  | { ok: true; config: OnlineCompilerClientConfig }
   | { ok: false; error: string } {
-  const rapidApiHost = process.env.RAPIDAPI_HOST?.trim();
-  const configuredUrl = process.env.JUDGE0_API_URL?.trim();
-  const judge0ApiKey = process.env.JUDGE0_API_KEY?.trim();
-  const rapidApiKey = process.env.RAPIDAPI_KEY?.trim();
+  const apiUrl =
+    process.env.ONLINECOMPILER_API_URL?.trim() ||
+    DEFAULT_ONLINECOMPILER_API_URL;
+  const apiKey = process.env.ONLINECOMPILER_API_KEY?.trim();
 
-  if (rapidApiHost) {
-    const key = rapidApiKey || judge0ApiKey;
-    if (!key) {
-      return {
-        ok: false,
-        error:
-          "Server configuration error: RAPIDAPI_HOST is configured, but RAPIDAPI_KEY (or JUDGE0_API_KEY) is missing.",
-      };
-    }
-
-    const baseUrl = (configuredUrl || `https://${rapidApiHost}`).replace(
-      /\/+$/,
-      "",
-    );
-
-    return {
-      ok: true,
-      config: {
-        baseUrl,
-        headers: {
-          "Content-Type": "application/json",
-          "x-rapidapi-key": key,
-          "x-rapidapi-host": rapidApiHost,
-        },
-      },
-    };
-  }
-
-  if (!configuredUrl) {
+  if (!apiKey) {
     return {
       ok: false,
       error:
-        "Compiler backend is not configured. Set JUDGE0_API_URL (or RAPIDAPI_HOST) in your environment variables.",
+        "Compiler backend is not configured. Set ONLINECOMPILER_API_KEY in your environment variables.",
     };
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-
-  if (judge0ApiKey) {
-    headers["X-Auth-Token"] = judge0ApiKey;
   }
 
   return {
     ok: true,
     config: {
-      baseUrl: configuredUrl.replace(/\/+$/, ""),
-      headers,
+      apiUrl,
+      headers: {
+        Authorization: apiKey,
+        "Content-Type": "application/json",
+      },
     },
   };
 }
 
-function decodeBase64(value: string | null | undefined): string {
-  if (!value) return "";
-  try {
-    return Buffer.from(value, "base64").toString("utf8");
-  } catch {
-    return value;
+function parseMemoryKb(value: string | number | null | undefined): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? value : null;
   }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function buildSystemMessage(data: OnlineCompilerSyncResponse): string {
+  const parts: string[] = [];
+
+  if (typeof data.signal === "number") {
+    const signalName = SIGNAL_NAMES[data.signal];
+    parts.push(
+      signalName
+        ? `Process terminated by signal ${data.signal} (${signalName}).`
+        : `Process terminated by signal ${data.signal}.`,
+    );
+  } else if (
+    typeof data.exit_code === "number" &&
+    data.exit_code !== 0 &&
+    !(typeof data.error === "string" && data.error.trim())
+  ) {
+    parts.push(`Process exited with code ${data.exit_code}.`);
+  }
+
+  if (data.truncated === true) {
+    parts.push("Output was truncated by the execution sandbox.");
+  }
+
+  return parts.join("\n");
 }
 
 async function extractUpstreamError(response: Response): Promise<string> {
@@ -159,10 +152,10 @@ export async function POST(request: Request) {
     });
   }
 
-  const judge0ConfigResult = getJudge0Config();
-  if (!judge0ConfigResult.ok) {
+  const compilerConfigResult = getOnlineCompilerConfig();
+  if (!compilerConfigResult.ok) {
     return NextResponse.json<RunCodeErrorResponse>(
-      { error: judge0ConfigResult.error },
+      { error: compilerConfigResult.error },
       { status: 500, headers: rateLimitHeaders },
     );
   }
@@ -184,9 +177,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const { code, languageId, stdin } = rawBody as {
+  const { code, compiler, stdin } = rawBody as {
     code?: unknown;
-    languageId?: unknown;
+    compiler?: unknown;
     stdin?: unknown;
   };
 
@@ -211,13 +204,9 @@ export async function POST(request: Request) {
     );
   }
 
-  if (
-    typeof languageId !== "number" ||
-    !Number.isInteger(languageId) ||
-    !isSupportedLanguageId(languageId)
-  ) {
+  if (typeof compiler !== "string" || !isSupportedCompiler(compiler)) {
     return NextResponse.json<RunCodeErrorResponse>(
-      { error: "Unsupported or invalid 'languageId'." },
+      { error: "Unsupported or invalid 'compiler'." },
       { status: 400, headers: rateLimitHeaders },
     );
   }
@@ -237,106 +226,53 @@ export async function POST(request: Request) {
     );
   }
 
-  const { baseUrl, headers } = judge0ConfigResult.config;
+  const { apiUrl, headers } = compilerConfigResult.config;
 
   try {
-    const createResponse = await fetch(
-      `${baseUrl}/submissions?base64_encoded=true&wait=false`,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          language_id: languageId,
-          source_code: Buffer.from(code, "utf8").toString("base64"),
-          stdin: Buffer.from(normalizedStdin, "utf8").toString("base64"),
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      },
-    );
+    const upstreamResponse = await fetch(apiUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        compiler,
+        code,
+        input: normalizedStdin,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
 
-    if (!createResponse.ok) {
-      const upstreamError = await extractUpstreamError(createResponse);
+    if (!upstreamResponse.ok) {
+      const upstreamError = await extractUpstreamError(upstreamResponse);
+      const status =
+        upstreamResponse.status === 400 || upstreamResponse.status === 429
+          ? upstreamResponse.status
+          : 502;
       return NextResponse.json<RunCodeErrorResponse>(
         { error: upstreamError },
-        { status: createResponse.status >= 500 ? 502 : createResponse.status, headers: rateLimitHeaders },
+        { status, headers: rateLimitHeaders },
       );
     }
 
-    const created =
-      (await createResponse.json()) as Judge0SubmissionCreateResponse;
-    const token = created.token;
-
-    if (!token) {
-      return NextResponse.json<RunCodeErrorResponse>(
-        {
-          error:
-            created.error ||
-            created.message ||
-            "Execution service did not return a submission token.",
-        },
-        { status: 502, headers: rateLimitHeaders },
-      );
-    }
-
-    let finalSubmission: Judge0SubmissionStatusResponse | null = null;
-
-    for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
-      await sleep(POLL_INTERVAL_MS);
-
-      const pollResponse = await fetch(
-        `${baseUrl}/submissions/${encodeURIComponent(token)}?base64_encoded=true`,
-        {
-          method: "GET",
-          headers,
-          cache: "no-store",
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        },
-      );
-
-      if (!pollResponse.ok) {
-        const upstreamError = await extractUpstreamError(pollResponse);
-        return NextResponse.json<RunCodeErrorResponse>(
-          { error: upstreamError },
-          { status: 502, headers: rateLimitHeaders },
-        );
-      }
-
-      const submission =
-        (await pollResponse.json()) as Judge0SubmissionStatusResponse;
-      const statusId = submission.status?.id ?? 0;
-
-      if (statusId > 2) {
-        finalSubmission = submission;
-        break;
-      }
-    }
-
-    if (!finalSubmission) {
-      return NextResponse.json<RunCodeErrorResponse>(
-        {
-          error:
-            "Execution timed out while waiting for the compiler queue. Please try again.",
-        },
-        { status: 504, headers: rateLimitHeaders },
-      );
-    }
+    const data = (await upstreamResponse.json()) as OnlineCompilerSyncResponse;
+    const status =
+      typeof data.status === "string" && data.status.trim()
+        ? data.status.trim().toLowerCase()
+        : data.exit_code === 0
+          ? "success"
+          : "error";
 
     const result: RunCodeResponse = {
-      stdout: decodeBase64(finalSubmission.stdout),
-      stderr: decodeBase64(finalSubmission.stderr),
-      compileOutput: decodeBase64(finalSubmission.compile_output),
-      message: decodeBase64(finalSubmission.message),
-      status: finalSubmission.status?.description ?? "Unknown",
-      statusId:
-        typeof finalSubmission.status?.id === "number"
-          ? finalSubmission.status.id
-          : 0,
-      time: finalSubmission.time ?? null,
-      memory:
-        typeof finalSubmission.memory === "number"
-          ? finalSubmission.memory
+      stdout: typeof data.output === "string" ? data.output : "",
+      stderr: typeof data.error === "string" ? data.error : "",
+      message: buildSystemMessage(data),
+      status,
+      exitCode: typeof data.exit_code === "number" ? data.exit_code : null,
+      signal: typeof data.signal === "number" ? data.signal : null,
+      time:
+        typeof data.time === "string" && data.time.trim()
+          ? data.time.trim()
           : null,
+      memory: parseMemoryKb(data.memory),
     };
 
     return NextResponse.json(result, {
